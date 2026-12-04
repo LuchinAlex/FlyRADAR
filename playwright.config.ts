@@ -13,7 +13,7 @@ export default defineConfig({
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
-    command: "npm run start",
+    command: "npm run start -- -p 3000",
     url: baseURL,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
