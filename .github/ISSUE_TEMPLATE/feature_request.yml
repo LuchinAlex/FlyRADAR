@@ -1,0 +1,30 @@
+name: Feature request
+description: Новая возможность или улучшение
+title: "feat: "
+labels: ["feature"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Проблема
+      description: Кому и зачем это нужно
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Предлагаемый скоуп
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Критерии приёмки
+      placeholder: |
+        - Дано ..., когда ..., тогда ...
+    validations:
+      required: true
+  - type: textarea
+    id: out-of-scope
+    attributes:
+      label: Вне скоупа
