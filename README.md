@@ -45,11 +45,13 @@ OPENSKY_CLIENT_SECRET=your-client-secret
 | `make install` | Установка зависимостей по lockfile |
 | `make dev` | Дев-сервер |
 | `make lint` | ESLint |
-| `make typecheck` | `tsc --noEmit` |
+| `make typecheck` | Генерация типов роутов и `tsc --noEmit` |
 | `make test` | Юнит-тесты (Vitest) |
 | `make build` | Продакшен-сборка |
 | `make check` | lint + typecheck + test + build |
 | `make e2e` | Сборка и Playwright-тесты |
+
+Для локального `make e2e` один раз установите браузер: `npx playwright install chromium`.
 
 ## Архитектура
 
