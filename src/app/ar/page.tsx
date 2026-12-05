@@ -2,30 +2,54 @@
 
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { fetchFlights } from "@/lib/client-api";
 import {
   elevationAngleDeg,
   haversineDistanceM,
   initialBearingDeg,
+  projectToEdge,
   projectToScreen,
+  signedBearingDeltaDeg,
 } from "@/lib/geo";
 import { useDeviceOrientation } from "@/lib/use-device-orientation";
 import { useGeolocation } from "@/lib/use-geolocation";
 
 const DEFAULT_CENTER = { lat: 52.52, lon: 13.405 };
-const RADIUS_KM = 120;
+const DEFAULT_RADIUS_KM = 50;
+const MIN_RADIUS_KM = 10;
+const MAX_RADIUS_KM = 250;
+const RADIUS_STEP_KM = 10;
 const FOV_HORIZONTAL_DEG = 65;
 const FOV_VERTICAL_DEG = 50;
-const MAX_DISTANCE_M = 120_000;
+const REFRESH_INTERVAL_MS = 15_000;
+
+function formatAltitude(altitudeM: number | null): string {
+  return altitudeM === null ? "высота н/д" : `${Math.round(altitudeM)} м`;
+}
+
+function formatSpeed(velocityMs: number | null): string {
+  return velocityMs === null ? "скорость н/д" : `${Math.round(velocityMs * 3.6)} км/ч`;
+}
+
+function turnLabel(turnDeg: number): string {
+  const absolute = Math.round(Math.abs(turnDeg));
+  if (absolute < 5) {
+    return "прямо";
+  }
+  return turnDeg > 0 ? `вправо ${absolute}°` : `влево ${absolute}°`;
+}
 
 export default function ArPage() {
   const geo = useGeolocation();
   const orientation = useDeviceOrientation();
   const center = geo.position ?? DEFAULT_CENTER;
+  const [radiusKm, setRadiusKm] = useState(DEFAULT_RADIUS_KM);
+
   const query = useQuery({
-    queryKey: ["ar-flights", center.lat.toFixed(2), center.lon.toFixed(2)],
-    queryFn: () => fetchFlights(center, RADIUS_KM),
+    queryKey: ["ar-flights", center.lat.toFixed(2), center.lon.toFixed(2), radiusKm],
+    queryFn: () => fetchFlights(center, radiusKm),
+    refetchInterval: REFRESH_INTERVAL_MS,
   });
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -77,23 +101,40 @@ export default function ArPage() {
   };
 
   const heading = orientation.heading ?? 0;
-  const targets = (query.data?.flights ?? [])
-    .map((flight) => {
-      const distanceM = haversineDistanceM(center.lat, center.lon, flight.lat, flight.lon);
-      const bearingDeg = initialBearingDeg(center.lat, center.lon, flight.lat, flight.lon);
-      const elevationDeg = elevationAngleDeg(distanceM, flight.altitudeM ?? 0);
-      const point = projectToScreen({
-        bearingDeg,
-        elevationDeg,
-        headingDeg: heading,
-        fovHorizontalDeg: FOV_HORIZONTAL_DEG,
-        fovVerticalDeg: FOV_VERTICAL_DEG,
-        width: size.width,
-        height: size.height,
-      });
-      return { flight, distanceM, point };
-    })
-    .filter((target) => target.distanceM <= MAX_DISTANCE_M && target.point.visible);
+  const flights = useMemo(() => query.data?.flights ?? [], [query.data]);
+
+  const targets = useMemo(() => {
+    const list = flights
+      .filter((flight) => !flight.onGround)
+      .map((flight) => {
+        const distanceM = haversineDistanceM(center.lat, center.lon, flight.lat, flight.lon);
+        const bearingDeg = initialBearingDeg(center.lat, center.lon, flight.lat, flight.lon);
+        const elevationDeg = elevationAngleDeg(distanceM, flight.altitudeM ?? 0);
+        const projection = {
+          bearingDeg,
+          elevationDeg,
+          headingDeg: heading,
+          fovHorizontalDeg: FOV_HORIZONTAL_DEG,
+          fovVerticalDeg: FOV_VERTICAL_DEG,
+          width: size.width,
+          height: size.height,
+        };
+        return {
+          flight,
+          distanceM,
+          bearingDeg,
+          point: projectToScreen(projection),
+          edge: projectToEdge({ ...projection, padding: 44 }),
+        };
+      })
+      .filter((target) => target.distanceM <= radiusKm * 1000);
+
+    list.sort((left, right) => left.distanceM - right.distanceM);
+    return list;
+  }, [flights, center.lat, center.lon, heading, radiusKm, size.width, size.height]);
+
+  const visibleTargets = targets.filter((target) => target.point.visible);
+  const offscreenTargets = targets.filter((target) => !target.point.visible);
 
   return (
     <main className="flex flex-1 flex-col gap-4">
@@ -104,8 +145,8 @@ export default function ArPage() {
           </Link>
           <h1 className="mt-2 text-2xl font-semibold text-white">AR-режим</h1>
           <p className="mt-1 max-w-xl text-sm text-slate-400">
-            Наведите телефон на небо. Подписи бортов появятся там, где они находятся относительно
-            вашего направления.
+            Наведите телефон на небо. Борта в кадре получают подписи, а стрелки по краям подскажут,
+            куда повернуть камеру.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -126,6 +167,25 @@ export default function ArPage() {
           </button>
         </div>
       </header>
+
+      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-800 bg-slate-900/50 px-3 py-2">
+        <label htmlFor="ar-radius" className="text-xs text-slate-400">
+          Радиус: <span className="font-semibold text-sky-300">{radiusKm} км</span>
+        </label>
+        <input
+          id="ar-radius"
+          type="range"
+          min={MIN_RADIUS_KM}
+          max={MAX_RADIUS_KM}
+          step={RADIUS_STEP_KM}
+          value={radiusKm}
+          onChange={(event) => setRadiusKm(Number(event.target.value))}
+          className="h-1.5 min-w-[160px] flex-1 accent-sky-500"
+        />
+        <span className="text-[10px] text-slate-500">
+          {MIN_RADIUS_KM}–{MAX_RADIUS_KM} км
+        </span>
+      </div>
 
       <div
         ref={containerRef}
@@ -159,28 +219,74 @@ export default function ArPage() {
           </div>
         ) : null}
 
-        {targets.map(({ flight, distanceM, point }) => (
-          <div
-            key={flight.icao24}
-            className="absolute -translate-x-1/2 -translate-y-1/2"
-            style={{ left: point.x, top: point.y }}
-          >
-            <span className="rounded bg-sky-500/90 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-950">
-              {flight.callsign || flight.icao24}
-            </span>
-            <span className="ml-1 text-[10px] text-sky-200">{Math.round(distanceM / 1000)} км</span>
-          </div>
-        ))}
+        {cameraOn ? (
+          <>
+            {visibleTargets.map(({ flight, distanceM, point }) => (
+              <div
+                key={flight.icao24}
+                data-testid="ar-target"
+                className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
+                style={{ left: point.x, top: point.y }}
+              >
+                <div className="rounded-lg border border-sky-400/40 bg-slate-950/85 px-2.5 py-1.5 shadow-lg backdrop-blur">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-[11px] font-semibold text-sky-200">
+                      {flight.callsign || flight.icao24}
+                    </span>
+                    <span className="text-[10px] text-slate-400">
+                      {Math.round(distanceM / 1000)} км
+                    </span>
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-slate-300">
+                    {formatAltitude(flight.altitudeM)} · {formatSpeed(flight.velocityMs)}
+                  </div>
+                </div>
+              </div>
+            ))}
 
-        <div className="pointer-events-none absolute top-1/2 left-1/2 h-6 w-6 -translate-x-1/2 -translate-y-1/2 rounded-full border border-sky-400/50" />
+            {offscreenTargets.map(({ flight, distanceM, bearingDeg, edge }) => {
+              const turn = signedBearingDeltaDeg(bearingDeg, heading);
+              return (
+                <div
+                  key={flight.icao24}
+                  data-testid="ar-edge-hint"
+                  className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
+                  style={{ left: edge.x, top: edge.y }}
+                  title={`Поверните ${turnLabel(turn)} к ${flight.callsign || flight.icao24}`}
+                >
+                  <div className="flex flex-col items-center gap-1 rounded-full border border-sky-400/50 bg-slate-950/80 px-2 py-1 shadow-lg backdrop-blur">
+                    <span
+                      aria-hidden="true"
+                      className="text-[13px] leading-none text-sky-300"
+                      style={{ transform: `rotate(${edge.rotationDeg}deg)` }}
+                    >
+                      ▲
+                    </span>
+                    <span className="max-w-[92px] truncate font-mono text-[9px] font-semibold text-sky-100">
+                      {flight.callsign || flight.icao24}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 text-center text-[9px] text-sky-200/80">
+                    {Math.round(distanceM / 1000)} км · {turnLabel(turn)}
+                  </div>
+                </div>
+              );
+            })}
 
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between gap-3 bg-gradient-to-t from-slate-950/90 to-transparent px-4 pt-10 pb-4 text-xs text-slate-300">
+            <div className="pointer-events-none absolute top-1/2 left-1/2 h-6 w-6 -translate-x-1/2 -translate-y-1/2 rounded-full border border-sky-400/50" />
+          </>
+        ) : null}
+
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 bg-gradient-to-t from-slate-950/90 to-transparent px-4 pt-10 pb-4 text-xs text-slate-300">
           <span>
             {orientation.heading !== null
               ? `Курс: ${Math.round(orientation.heading)}°`
               : "Курс неизвестен — разрешите ориентацию"}
           </span>
-          <span>Целей в кадре: {targets.length}</span>
+          <span>
+            В кадре: {visibleTargets.length} · за кадром: {offscreenTargets.length} · радиус{" "}
+            {radiusKm} км
+          </span>
         </div>
       </div>
 

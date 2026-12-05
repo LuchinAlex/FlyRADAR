@@ -4,7 +4,9 @@ import {
   haversineDistanceM,
   initialBearingDeg,
   normalizeAngle,
+  projectToEdge,
   projectToScreen,
+  signedBearingDeltaDeg,
 } from "./geo";
 
 describe("normalizeAngle", () => {
@@ -71,5 +73,57 @@ describe("projectToScreen", () => {
     const point = projectToScreen({ ...base, bearingDeg: 355, elevationDeg: 0 });
     expect(point.visible).toBe(true);
     expect(point.x).toBeLessThan(base.width / 2);
+  });
+});
+
+describe("signedBearingDeltaDeg", () => {
+  it("returns the shortest signed turn", () => {
+    expect(signedBearingDeltaDeg(10, 350)).toBeCloseTo(20, 5);
+    expect(signedBearingDeltaDeg(350, 10)).toBeCloseTo(-20, 5);
+    expect(signedBearingDeltaDeg(180, 0)).toBe(180);
+  });
+});
+
+describe("projectToEdge", () => {
+  const base = {
+    headingDeg: 0,
+    fovHorizontalDeg: 60,
+    fovVerticalDeg: 40,
+    width: 300,
+    height: 200,
+    padding: 28,
+  };
+
+  it("places a target to the right on the right edge", () => {
+    const point = projectToEdge({ ...base, bearingDeg: 90, elevationDeg: 0 });
+    expect(point.x).toBeCloseTo(272, 5);
+    expect(point.y).toBeCloseTo(100, 5);
+    expect(point.rotationDeg).toBeCloseTo(90, 5);
+    expect(point.sideX).toBe(1);
+    expect(point.sideY).toBe(0);
+  });
+
+  it("places a target to the left on the left edge", () => {
+    const point = projectToEdge({ ...base, bearingDeg: 270, elevationDeg: 0 });
+    expect(point.x).toBeCloseTo(28, 5);
+    expect(point.y).toBeCloseTo(100, 5);
+    expect(point.rotationDeg).toBeCloseTo(270, 5);
+    expect(point.sideX).toBe(-1);
+  });
+
+  it("places a target above on the top edge", () => {
+    const point = projectToEdge({ ...base, bearingDeg: 0, elevationDeg: 30 });
+    expect(point.x).toBeCloseTo(150, 5);
+    expect(point.y).toBeCloseTo(28, 5);
+    expect(point.rotationDeg).toBeCloseTo(0, 5);
+    expect(point.sideY).toBe(-1);
+  });
+
+  it("places a target below on the bottom edge", () => {
+    const point = projectToEdge({ ...base, bearingDeg: 0, elevationDeg: -30 });
+    expect(point.x).toBeCloseTo(150, 5);
+    expect(point.y).toBeCloseTo(172, 5);
+    expect(point.rotationDeg).toBeCloseTo(180, 5);
+    expect(point.sideY).toBe(1);
   });
 });

@@ -24,3 +24,16 @@ test("ar mode offers camera and orientation controls", async ({ page }) => {
   await expect(page.getByRole("button", { name: /Включить камеру/i })).toBeVisible();
   await expect(page.getByRole("button", { name: /Разрешить ориентацию/i })).toBeVisible();
 });
+
+test("ar radius control refetches flights for the new zone", async ({ page }) => {
+  await page.goto("/ar");
+
+  const slider = page.getByRole("slider", { name: /Радиус/ });
+  await expect(slider).toHaveValue("50");
+
+  const request = page.waitForRequest(/\/api\/flights\?.*radiusKm=120/);
+  await slider.fill("120");
+
+  await request;
+  await expect(page.getByText("120 км", { exact: true })).toBeVisible();
+});
