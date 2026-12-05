@@ -88,8 +88,13 @@ export default function ArPage() {
     if (!data) {
       return;
     }
-    setTracks((current) => updateFlightTracks(current, data.flights, data.fetchedAt));
-  }, [query.data]);
+    const inZone = data.flights.filter(
+      (flight) =>
+        !flight.onGround &&
+        haversineDistanceM(center.lat, center.lon, flight.lat, flight.lon) <= radiusKm * 1000,
+    );
+    setTracks((current) => updateFlightTracks(current, inZone, data.fetchedAt));
+  }, [query.data, center.lat, center.lon, radiusKm]);
 
   const startCamera = async () => {
     setCameraError(null);
