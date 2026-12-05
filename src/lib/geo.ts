@@ -64,6 +64,17 @@ export interface ScreenPoint {
   visible: boolean;
 }
 
+export interface EdgePoint {
+  x: number;
+  y: number;
+  /** Angle in degrees for CSS rotation, 0 = point up. */
+  rotationDeg: number;
+  /** Horizontal offset direction from center: -1 left, 0 center, 1 right. */
+  sideX: -1 | 0 | 1;
+  /** Vertical offset direction from center: -1 up, 0 center, 1 down. */
+  sideY: -1 | 0 | 1;
+}
+
 export interface ProjectionParams {
   bearingDeg: number;
   elevationDeg: number;
@@ -74,13 +85,18 @@ export interface ProjectionParams {
   height: number;
 }
 
+/** Signed horizontal bearing delta from heading to target, in [-180, 180). */
+export function signedBearingDeltaDeg(bearingDeg: number, headingDeg: number): number {
+  const relative = normalizeAngle(bearingDeg - headingDeg);
+  return relative > 180 ? relative - 360 : relative;
+}
+
 /**
  * Project a world direction (bearing + elevation) onto the camera frame.
  * The camera is assumed to look at the horizon, centered on the device heading.
  */
 export function projectToScreen(params: ProjectionParams): ScreenPoint {
-  const relative = normalizeAngle(params.bearingDeg - params.headingDeg);
-  const relativeSigned = relative > 180 ? relative - 360 : relative;
+  const relativeSigned = signedBearingDeltaDeg(params.bearingDeg, params.headingDeg);
   const halfHorizontal = params.fovHorizontalDeg / 2;
   const halfVertical = params.fovVerticalDeg / 2;
   const x = params.width / 2 + (relativeSigned / halfHorizontal) * (params.width / 2);
@@ -88,4 +104,35 @@ export function projectToScreen(params: ProjectionParams): ScreenPoint {
   const visible =
     Math.abs(relativeSigned) <= halfHorizontal && Math.abs(params.elevationDeg) <= halfVertical;
   return { x, y, visible };
+}
+
+/**
+ * Project an off-screen target to the nearest screen edge.
+ * Used for "turn camera" hints. Coordinates are clamped inside the frame padding.
+ */
+export function projectToEdge(params: ProjectionParams & { padding?: number }): EdgePoint {
+  const padding = params.padding ?? 28;
+  const relativeSigned = signedBearingDeltaDeg(params.bearingDeg, params.headingDeg);
+  const halfHorizontal = params.fovHorizontalDeg / 2;
+  const halfVertical = params.fovVerticalDeg / 2;
+
+  // Normalize to a virtual position where 1 means "at FOV edge".
+  const nx = relativeSigned / Math.max(halfHorizontal, 1);
+  const ny = -(params.elevationDeg / Math.max(halfVertical, 1));
+
+  // Push to edge while preserving direction.
+  const magnitude = Math.max(Math.abs(nx), Math.abs(ny), 0.001);
+  const edgeNx = nx / magnitude;
+  const edgeNy = ny / magnitude;
+
+  const innerWidth = Math.max(params.width - padding * 2, 1);
+  const innerHeight = Math.max(params.height - padding * 2, 1);
+  const x = params.width / 2 + edgeNx * (innerWidth / 2);
+  const y = params.height / 2 + edgeNy * (innerHeight / 2);
+
+  const rotationDeg = normalizeAngle((Math.atan2(edgeNx, -edgeNy) * 180) / Math.PI);
+  const sideX = edgeNx < -0.35 ? -1 : edgeNx > 0.35 ? 1 : 0;
+  const sideY = edgeNy < -0.35 ? -1 : edgeNy > 0.35 ? 1 : 0;
+
+  return { x, y, rotationDeg, sideX, sideY };
 }
