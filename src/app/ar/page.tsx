@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { fetchFlights } from "@/lib/client-api";
+import { updateFlightTracks, type FlightTracks } from "@/lib/flight-tracks";
 import {
   elevationAngleDeg,
   haversineDistanceM,
@@ -45,6 +46,7 @@ export default function ArPage() {
   const orientation = useDeviceOrientation();
   const center = geo.position ?? DEFAULT_CENTER;
   const [radiusKm, setRadiusKm] = useState(DEFAULT_RADIUS_KM);
+  const [tracks, setTracks] = useState<FlightTracks>({});
 
   const query = useQuery({
     queryKey: ["ar-flights", center.lat.toFixed(2), center.lon.toFixed(2), radiusKm],
@@ -80,6 +82,14 @@ export default function ArPage() {
       }
     };
   }, []);
+
+  useEffect(() => {
+    const data = query.data;
+    if (!data) {
+      return;
+    }
+    setTracks((current) => updateFlightTracks(current, data.flights, data.fetchedAt));
+  }, [query.data]);
 
   const startCamera = async () => {
     setCameraError(null);
@@ -135,6 +145,35 @@ export default function ArPage() {
 
   const visibleTargets = targets.filter((target) => target.point.visible);
   const offscreenTargets = targets.filter((target) => !target.point.visible);
+
+  const trails = useMemo(() => {
+    if (size.width === 0 || size.height === 0) {
+      return [];
+    }
+
+    return Object.entries(tracks)
+      .map(([icao24, points]) => {
+        const visible = points
+          .map((point) => {
+            const distanceM = haversineDistanceM(center.lat, center.lon, point.lat, point.lon);
+            const bearingDeg = initialBearingDeg(center.lat, center.lon, point.lat, point.lon);
+            const elevationDeg = elevationAngleDeg(distanceM, point.altitudeM ?? 0);
+            const screen = projectToScreen({
+              bearingDeg,
+              elevationDeg,
+              headingDeg: heading,
+              fovHorizontalDeg: FOV_HORIZONTAL_DEG,
+              fovVerticalDeg: FOV_VERTICAL_DEG,
+              width: size.width,
+              height: size.height,
+            });
+            return screen.visible ? `${Math.round(screen.x)},${Math.round(screen.y)}` : null;
+          })
+          .filter((point): point is string => point !== null);
+        return { icao24, points: visible };
+      })
+      .filter((trail) => trail.points.length >= 2);
+  }, [tracks, center.lat, center.lon, heading, size.width, size.height]);
 
   return (
     <main className="flex flex-1 flex-col gap-4">
@@ -221,6 +260,24 @@ export default function ArPage() {
 
         {cameraOn ? (
           <>
+            {trails.length > 0 ? (
+              <svg
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 h-full w-full overflow-hidden"
+              >
+                {trails.map((trail) => (
+                  <polyline
+                    key={trail.icao24}
+                    points={trail.points.join(" ")}
+                    fill="none"
+                    stroke="rgba(56, 189, 248, 0.45)"
+                    strokeWidth={2}
+                    strokeDasharray="5 5"
+                  />
+                ))}
+              </svg>
+            ) : null}
+
             {visibleTargets.map(({ flight, distanceM, point }) => (
               <div
                 key={flight.icao24}
